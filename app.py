@@ -14,9 +14,9 @@ st.set_page_config(page_title="PDF LangChain 問答器", page_icon="📄")
 st.title("📄 PDF LangChain 問答器")
 st.caption("LLM + RAG：上傳 PDF → 建立索引 → 提問 → 顯示答案與來源")
 
-api_key = os.getenv("OPENAI_API_KEY")
+api_key = st.secrets.get("OPENAI_API_KEY", os.getenv("OPENAI_API_KEY"))
 if not api_key:
-    st.error("找不到 OPENAI_API_KEY，請先設定 .env")
+    st.error("找不到 OPENAI_API_KEY，請先設定 Streamlit Secrets 或 .env")
     st.stop()
 
 # -----------------------------
@@ -54,14 +54,13 @@ with col1:
         else:
             try:
                 with st.spinner("正在讀取 PDF 並建立索引..."):
-                    # 展示版策略：建立前直接清空舊資料庫
                     clear_vector_db(CHROMA_DIR)
 
                     pdf_path = save_uploaded_file(uploaded_pdf, UPLOAD_DIR)
                     docs = load_pdf(pdf_path)
                     splits = split_documents(docs)
 
-                    build_vectorstore(splits, CHROMA_DIR)
+                    build_vectorstore(splits, CHROMA_DIR, api_key)
 
                     st.session_state.indexed = True
                     st.session_state.current_pdf = pdf_path.name
@@ -112,7 +111,7 @@ if st.button("開始問答", use_container_width=True):
     else:
         try:
             with st.spinner("正在檢索內容並生成答案..."):
-                vectordb = load_vectorstore(CHROMA_DIR)
+                vectordb = load_vectorstore(CHROMA_DIR, api_key)
                 source_docs = retrieve_documents(vectordb, question, k=3)
                 answer = generate_answer(question, source_docs)
 
