@@ -1,11 +1,16 @@
 import os
+import shutil
+import tempfile
+import uuid
+from pathlib import Path
+
 import streamlit as st
 from dotenv import load_dotenv
 
-from config import UPLOAD_DIR, CHROMA_DIR
+from config import UPLOAD_DIR
 from rag.loader import save_uploaded_file, load_pdf
 from rag.splitter import split_documents
-from rag.vectorstore import clear_vector_db, build_vectorstore, load_vectorstore
+from rag.vectorstore import build_vectorstore, load_vectorstore
 from rag.qa import retrieve_documents, generate_answer
 
 load_dotenv()
@@ -34,8 +39,24 @@ if "page_count" not in st.session_state:
 if "chunk_count" not in st.session_state:
     st.session_state.chunk_count = 0
 
-if "need_refresh_after_clear" not in st.session_state:
-    st.session_state.need_refresh_after_clear = False
+if "runtime_chroma_dir" not in st.session_state:
+    st.session_state.runtime_chroma_dir = None
+
+# -----------------------------
+# Helper
+# -----------------------------
+def clear_runtime_db():
+    runtime_dir = st.session_state.runtime_chroma_dir
+    if runtime_dir:
+        runtime_path = Path(runtime_dir)
+        if runtime_path.exists():
+            shutil.rmtree(runtime_path, ignore_errors=True)
+
+    st.session_state.indexed = False
+    st.session_state.current_pdf = None
+    st.session_state.page_count = 0
+    st.session_state.chunk_count = 0
+    st.session_state.runtime_chroma_dir = None
 
 
 # -----------------------------
@@ -49,24 +70,26 @@ with col1:
     if st.button("建立索引", use_container_width=True):
         if uploaded_pdf is None:
             st.warning("請先上傳 PDF")
-        elif st.session_state.need_refresh_after_clear:
-            st.warning("你剛剛已清除索引，請先重新整理頁面後再重新建立索引。")
         else:
             try:
                 with st.spinner("正在讀取 PDF 並建立索引..."):
-                    clear_vector_db(CHROMA_DIR)
+                    # 若已有舊索引，先刪掉
+                    clear_runtime_db()
+
+                    runtime_chroma_dir = Path(tempfile.gettempdir()) / f"pdf_rag_chroma_{uuid.uuid4().hex}"
+                    runtime_chroma_dir.mkdir(parents=True, exist_ok=True)
 
                     pdf_path = save_uploaded_file(uploaded_pdf, UPLOAD_DIR)
                     docs = load_pdf(pdf_path)
                     splits = split_documents(docs)
 
-                    build_vectorstore(splits, CHROMA_DIR, api_key)
+                    build_vectorstore(splits, runtime_chroma_dir, api_key)
 
                     st.session_state.indexed = True
                     st.session_state.current_pdf = pdf_path.name
                     st.session_state.page_count = len(docs)
                     st.session_state.chunk_count = len(splits)
-                    st.session_state.need_refresh_after_clear = False
+                    st.session_state.runtime_chroma_dir = str(runtime_chroma_dir)
 
                 st.success(
                     f"索引完成：{pdf_path.name}｜頁數 {len(docs)}｜chunks {len(splits)}"
@@ -78,16 +101,8 @@ with col1:
 with col2:
     if st.button("清除索引", use_container_width=True):
         try:
-            clear_vector_db(CHROMA_DIR)
-
-            st.session_state.indexed = False
-            st.session_state.current_pdf = None
-            st.session_state.page_count = 0
-            st.session_state.chunk_count = 0
-            st.session_state.need_refresh_after_clear = True
-
+            clear_runtime_db()
             st.success("已清除索引與本地資料庫")
-            st.info("為避免 Chroma 連線殘留，請重新整理頁面後再重新建立索引。")
         except Exception as e:
             st.error(f"清除索引失敗：{e}")
 
@@ -102,16 +117,16 @@ question = st.text_input(
 )
 
 if st.button("開始問答", use_container_width=True):
-    if st.session_state.need_refresh_after_clear:
-        st.warning("你剛剛已清除索引，請先重新整理頁面。")
-    elif not st.session_state.indexed:
+    if not st.session_state.indexed:
         st.warning("請先建立 PDF 索引")
     elif not question.strip():
         st.warning("請先輸入問題")
+    elif not st.session_state.runtime_chroma_dir:
+        st.warning("目前沒有可用的向量資料庫，請重新建立索引")
     else:
         try:
             with st.spinner("正在檢索內容並生成答案..."):
-                vectordb = load_vectorstore(CHROMA_DIR, api_key)
+                vectordb = load_vectorstore(Path(st.session_state.runtime_chroma_dir), api_key)
                 source_docs = retrieve_documents(vectordb, question, k=3)
                 answer = generate_answer(question, source_docs)
 
