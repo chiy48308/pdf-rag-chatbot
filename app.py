@@ -16,7 +16,7 @@ from rag.qa import retrieve_documents, generate_answer
 load_dotenv()
 
 st.set_page_config(page_title="PDF RAG Chatbot", page_icon="📄")
-st.title("📄 PDF LangChain 問答器")
+st.title("PDF RAG Chatbot")
 st.caption("LLM + RAG：上傳 PDF → 建立索引 → 提問 → 顯示答案與來源")
 
 api_key = st.secrets.get("OPENAI_API_KEY", os.getenv("OPENAI_API_KEY"))
